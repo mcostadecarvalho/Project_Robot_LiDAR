@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/logo_itba.png" alt="ITBA" width="220">
+  <img src="(https://centros-investigacion.s3.sa-east-1.amazonaws.com/wp-content/uploads/sites/14/2020/11/logo-itba-site.png)" alt="ITBA" width="220">
 </p>
 
 <h1 align="center">Proyecto Final Micros y Control</h1>
