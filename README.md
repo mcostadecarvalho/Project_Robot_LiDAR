@@ -104,25 +104,3 @@ flowchart LR
 
 ---
 
-## Estructura del repositorio
-
-```
-├── STM32/          Proyecto de STM32CubeIDE (main.c, main.h, stm32f4xx_it.c, .ioc)
-├── ESP8266/        ESP8266_WIFI_AP.ino
-├── Nano/           transmisor_nano.ino
-├── PC/             Micros_Control.py
-└── docs/           Imágenes y documentación
-```
-
----
-
-## Cómo usarlo
-
-1. Cargar el firmware en la STM32, el sketch del ESP8266 y el del Arduino Nano.
-2. Encender el auto y el control. No tocar el joystick al encender el Nano: en ese momento se calibra el centro.
-3. Conectar la PC a la red WiFi **Auto** (clave `12345678`).
-4. Instalar las dependencias y ejecutar el visor:
-   ```bash
-   pip install numpy matplotlib
-   python Micros_Control.py
-   ```
