@@ -64,10 +64,22 @@ static uint32_t paquetes = 0;               // paquetes NRF por segundo
 
 static int16_t velocidad_motor_a = 0;       // -100..100, para el debug
 static int16_t velocidad_motor_b = 0;
-static uint8_t failsafe_activo = 1;         // 1 = motores frenados por falta de señal
 
 volatile uint8_t  flag_1s = 0;              // lo pone la ISR de TIM4
 volatile uint16_t cnt_failsafe = 0;         // lo decrementa la ISR de TIM4
+
+/* ---- Máquina de estados ---- */
+typedef enum
+{
+    EST_INICIO = 0,     // arranque: motores frenados
+    EST_SIN_SENAL,      // no llegan paquetes del Nano: frenado (failsafe)
+    EST_MANUAL,         // manejo normal con el joystick
+    EST_FRENO           // botón del joystick apretado: freno activo
+} Estado_t;
+
+static Estado_t estado = EST_INICIO;
+static const char *nombre_estado[] = { "INICIO", "SIN_SENAL", "MANUAL", "FRENO" };
+static uint8_t paquete_nuevo = 0;           // 1 si en esta vuelta del while llegó un paquete
 
 /* ---- LiDAR ---- */
 static uint8_t  lidar_dma[LIDAR_DMA_LEN];   // buffer circular que llena el DMA
@@ -90,6 +102,7 @@ static void motor_set(TIM_HandleTypeDef *htim, uint32_t canal_adelante,
                       uint32_t canal_atras, int16_t velocidad, uint8_t invertir);
 static void motores_frenar(void);
 static void procesar_joystick(const Paquete_t *comando);
+static void cambiar_estado(Estado_t nuevo);
 static void lidar_iniciar(void);
 static void lidar_procesar(void);
 
@@ -146,36 +159,64 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
 
-    /* ---- 1. LiDAR: procesa lo que trajo el DMA ---- */
+    /* ==== Tareas que corren siempre, en cualquier estado ==== */
+
+    /* LiDAR: procesa lo que trajo el DMA y manda cada vuelta al ESP */
     lidar_procesar();
 
-    /* ---- 2. Joystick por NRF ---- */
+    /* Entrada: ¿llegó un paquete del joystick? */
+    paquete_nuevo = 0;
     if (nrf_hay_dato())
     {
         nrf_leer((uint8_t *)&paq, sizeof(paq));
         paquetes++;
         cnt_failsafe = 250;                   // 250 ms de margen
-        failsafe_activo = 0;
-        procesar_joystick(&paq);
+        paquete_nuevo = 1;
     }
 
-    /* ---- 3. Failsafe: sin paquetes durante 250 ms -> frenar (una sola vez) ---- */
-    if ((cnt_failsafe == 0) && !failsafe_activo)
+    /* ==== Máquina de estados ==== */
+    switch (estado)
     {
-        motores_frenar();
-        failsafe_activo = 1;
+    case EST_INICIO:
+        cambiar_estado(EST_SIN_SENAL);        // arranca frenado hasta que haya señal
+        break;
+
+    case EST_SIN_SENAL:
+        if (paquete_nuevo)
+            cambiar_estado(EST_MANUAL);
+        break;
+
+    case EST_MANUAL:
+        if (cnt_failsafe == 0)
+            cambiar_estado(EST_SIN_SENAL);
+        else if (paq.boton)
+            cambiar_estado(EST_FRENO);
+        else if (paquete_nuevo)
+            procesar_joystick(&paq);          // maneja con el joystick
+        break;
+
+    case EST_FRENO:
+        if (cnt_failsafe == 0)
+            cambiar_estado(EST_SIN_SENAL);
+        else if (paquete_nuevo && !paq.boton)
+            cambiar_estado(EST_MANUAL);       // soltó el botón
+        break;
+
+    default:
+        cambiar_estado(EST_SIN_SENAL);        // estado inválido: lo más seguro
+        break;
     }
 
-    /* ---- 4. Resumen por USB cada 1 s ---- */
+    /* ==== Resumen por USB cada 1 s ==== */
     if (flag_1s)
     {
         flag_1s = 0;
 
         n = snprintf(msg, sizeof(msg),
-                     "NRF: %s x=%d y=%d b=%u ma=%d mb=%d %lu pkt/s | LIDAR: %lu v/s, %lu env, %lu err\r\n",
-                     cnt_failsafe ? "OK " : "SIN", paq.x, paq.y, paq.boton,
-                     velocidad_motor_a, velocidad_motor_b,
-                     paquetes, vueltas, vueltas_env, errores_cs);
+                     "[%s] x=%d y=%d b=%u ma=%d mb=%d %lu pkt/s | LIDAR %lu v/s %lu env %lu err\r\n",
+                     nombre_estado[estado], paq.x, paq.y, paq.boton,
+                     velocidad_motor_a, velocidad_motor_b, paquetes,
+                     vueltas, vueltas_env, errores_cs);
         if (n >= (int)sizeof(msg)) n = sizeof(msg) - 1;
         HAL_UART_Transmit(&huart2, (uint8_t *)msg, n, 20);
 
@@ -666,7 +707,7 @@ static void motores_frenar(void)
     velocidad_motor_b = 0;
 }
 
-/* Mezcla diferencial: y = avance, x = giro. El botón frena. */
+/* Mezcla diferencial: y = avance, x = giro. El botón lo maneja la máquina de estados. */
 static void procesar_joystick(const Paquete_t *comando)
 {
     int16_t avance;
@@ -674,12 +715,6 @@ static void procesar_joystick(const Paquete_t *comando)
     int16_t motor_a;
     int16_t motor_b;
     int16_t maximo;
-
-    if (comando->boton)
-    {
-        motores_frenar();
-        return;
-    }
 
     avance = joystick_a_porcentaje(comando->y);
     giro = joystick_a_porcentaje(comando->x);
@@ -708,6 +743,30 @@ static void procesar_joystick(const Paquete_t *comando)
               velocidad_motor_a, MOTOR_A_INVERT);         /* Motor A: PB3 / PB10 */
     motor_set(&htim3, TIM_CHANNEL_1, TIM_CHANNEL_2,
               velocidad_motor_b, MOTOR_B_INVERT);         /* Motor B: PB4 / PB5  */
+}
+
+/* ======================================================================
+ *  MAQUINA DE ESTADOS
+ * ====================================================================== */
+
+/* Cambia de estado y ejecuta la acción de ENTRADA del estado nuevo */
+static void cambiar_estado(Estado_t nuevo)
+{
+    switch (nuevo)
+    {
+    case EST_SIN_SENAL:
+    case EST_FRENO:
+        motores_frenar();                     // al entrar, siempre frenado
+        break;
+    default:
+        break;
+    }
+
+    n = snprintf(msg, sizeof(msg), ">> %s -> %s\r\n",
+                 nombre_estado[estado], nombre_estado[nuevo]);
+    HAL_UART_Transmit(&huart2, (uint8_t *)msg, n, 10);
+
+    estado = nuevo;
 }
 
 /* ======================================================================
