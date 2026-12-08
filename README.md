@@ -61,7 +61,7 @@ flowchart LR
 
 ### ESP8266 (NodeMCU, Arduino)
 
-* Punto de acceso WiFi propio (red `Auto`).
+* Punto de acceso WiFi propio (red `ESP_LiDAR`).
 * Puente UART → UDP: reenvía por *broadcast* todo lo que recibe del STM32.
 
 ### Arduino Nano (Arduino)
