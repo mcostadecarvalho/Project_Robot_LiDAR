@@ -44,7 +44,7 @@ flowchart LR
     E -- WiFi / UDP --> P[PC - Python]
 ```
 
-![Imagen](https://lh3.googleusercontent.com/d/1OKuMPnoM_UaXbGM-Bf2c7iWlsKlzoP6q)
+<img width="1600" height="756" alt="image" src="https://github.com/user-attachments/assets/9910ec23-9f9d-4755-a223-54ee574abcb7" />
 
 ---
 
